@@ -38,6 +38,9 @@ export interface ListrOptions<Ctx = ListrContext> {
    * - `true` will exit the current Listr whenever it encounters an error.
    * - `false` will continue the execution of current Listr if it encounters an error.
    *
+   * A concurrent list still lets the tasks that were queued for its current batch finish before the first error is
+   * thrown, so one failed task does not silently drop the rest of the batch.
+   *
    * @defaultValue `true`
    */
   exitOnError?: boolean

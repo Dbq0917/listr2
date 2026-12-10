@@ -12,7 +12,9 @@ const FIGURES_MAIN = {
   arrowLeft: '←',
   squareSmallFilled: '◼',
   pointerSmall: '›',
-  circleSlash: '⊘'
+  circleSlash: '⊘',
+  arrowUp: '↑',
+  ellipsis: '…'
 }
 
 const FIGURES_FALLBACK = {
@@ -24,7 +26,9 @@ const FIGURES_FALLBACK = {
   pointer: '>',
   checkboxOn: '[×]',
   squareSmallFilled: '■',
-  circleSlash: 'ø'
+  circleSlash: 'ø',
+  arrowUp: '^',
+  ellipsis: '+'
 }
 
 export type Figures = typeof FIGURES_MAIN

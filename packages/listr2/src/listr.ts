@@ -42,9 +42,8 @@ export class Listr<
   private concurrency: Concurrency
   private renderer: ListrRenderer
   private abortController: AbortController
-  // promises of the tasks that actually started (never the queued ones, whose `Concurrency` promises never settle
-  // after a `queue.clear()`); awaited on interrupt so every in-flight rollback settles — and, via the sub-Listr
-  // promise chain, children before their parent — before the root exits
+  // promises of the tasks that actually started (never the queued ones); awaited on interrupt so every in-flight
+  // rollback settles — and, via the sub-Listr promise chain, children before their parent — before the root exits
   private startedTasks: Promise<void>[] = []
 
   constructor(
@@ -74,7 +73,11 @@ export class Listr<
       this.options.concurrent = 1
     }
 
-    this.concurrency = new Concurrency({ concurrency: this.options.concurrent as number })
+    this.concurrency = new Concurrency({
+      concurrency: this.options.concurrent as number,
+      // a concurrent list has already started a batch of work, so a single failure must not drop the rest of the batch
+      drain: (this.options.concurrent as number) > 1
+    })
 
     // Update currentPath
     if (parentTask) {
@@ -186,7 +189,12 @@ export class Listr<
       // check if the items are enabled
       await Promise.all(this.tasks.map((task) => task.check(this.ctx)))
       // run tasks
-      await Promise.all(this.tasks.map((task) => this.concurrency.add(() => this.runTask(task))))
+      const results = await Promise.allSettled(this.tasks.map((task) => this.concurrency.add(() => this.runTask(task))))
+      const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+
+      if (rejected) {
+        throw rejected.reason
+      }
     } catch(err: any) {
       failed = true
       error = err
@@ -268,7 +276,14 @@ export class Listr<
   }
 
   private async runTask(task: Task<Ctx, ListrGetRendererClassFromValue<Renderer>, ListrGetRendererClassFromValue<FallbackRenderer>>): Promise<void> {
-    if (!(await task.check(this.ctx))) {
+    // sequential lists re-check right before the task runs, because the tasks before it may have changed the context.
+    // concurrent lists already checked every task before the batch started, and re-checking a queued task would read
+    // its (possibly remote) source twice for no benefit.
+    if ((this.options.concurrent as number) === 1) {
+      if (!(await task.check(this.ctx))) {
+        return
+      }
+    } else if (!task.isEnabled()) {
       return
     }
 

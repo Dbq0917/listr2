@@ -59,6 +59,10 @@ export class DefaultRenderer implements ListrRenderer {
     rendererOptions: new Map(),
     rendererTaskOptions: new Map()
   }
+  // tasks whose final rows were written above the live region and must not be drawn again
+  private readonly frozen = new Set<string>()
+  // switch to the streaming layout once a frame no longer fits the terminal
+  private streaming = false
 
   constructor(
     private readonly tasks: ListrDefaultRendererTask[],
@@ -93,6 +97,8 @@ export class DefaultRenderer implements ListrRenderer {
     this.updater = createLogUpdate(this.logger.process.stdout)
     this.truncate = truncate
     this.wrap = wrap
+    this.frozen.clear()
+    this.streaming = false
 
     this.logger.process.hijack()
 
@@ -107,7 +113,19 @@ export class DefaultRenderer implements ListrRenderer {
   }
 
   public update(): void {
-    this.updater(this.create())
+    if (!this.streaming) {
+      const full = this.create()
+
+      this.streaming = this.shouldStream(full)
+
+      if (!this.streaming) {
+        this.updater(full)
+
+        return
+      }
+    }
+
+    this.updateStreaming()
   }
 
   public end(): void {
@@ -116,13 +134,26 @@ export class DefaultRenderer implements ListrRenderer {
     // unsubscribe before teardown, otherwise a late refresh repaints a duplicate frame below the persisted output
     this.events.off(ListrEventType.SHOULD_REFRESH_RENDER, this.refresh)
 
-    // clear log updater
-    this.updater.clear()
-    this.updater.done()
+    if (this.streaming) {
+      // write the last live rows above the cursor as well, then leave the updater empty
+      const remaining = [...this.renderer(this.tasks), ...this.renderBottomBar()]
 
-    // directly write to process.stdout, since logupdate only can update the seen height of terminal
-    if (!this.options.clearOutput) {
-      this.logger.process.toStdout(this.create({ prompt: false }))
+      if (remaining.length > 0) {
+        this.updater.persist(remaining.join(EOL))
+      } else {
+        this.updater.clear()
+      }
+
+      this.updater.done()
+    } else {
+      // clear log updater
+      this.updater.clear()
+      this.updater.done()
+
+      // directly write to process.stdout, since logupdate only can update the seen height of terminal
+      if (!this.options.clearOutput) {
+        this.logger.process.toStdout(this.create({ prompt: false }))
+      }
     }
 
     this.logger.process.release()
@@ -136,33 +167,14 @@ export class DefaultRenderer implements ListrRenderer {
       ...options
     }
 
-    const render: string[] = []
-
     const renderTasks = this.renderer(this.tasks)
-    const renderBottomBar = this.renderBottomBar()
-    const renderPrompt = this.renderPrompt()
+    const render: string[] = []
 
     if (options.tasks && renderTasks.length > 0) {
       render.push(...renderTasks)
     }
 
-    if (options.bottomBar && renderBottomBar.length > 0) {
-      if (render.length > 0) {
-        render.push('')
-      }
-
-      render.push(...renderBottomBar)
-    }
-
-    if (options.prompt && renderPrompt.length > 0) {
-      if (render.length > 0) {
-        render.push('')
-      }
-
-      render.push(...renderPrompt)
-    }
-
-    return render.join(EOL)
+    return this.compose(render, options)
   }
 
   // eslint-disable-next-line complexity
@@ -269,6 +281,115 @@ export class DefaultRenderer implements ListrRenderer {
     return (typeof bottomBar === 'number' && bottomBar !== 0) || (typeof bottomBar === 'boolean' && bottomBar !== false) || !task.hasTitle()
   }
 
+  private compose(render: string[], options: { bottomBar?: boolean; prompt?: boolean }): string {
+    const renderBottomBar = this.renderBottomBar()
+    const renderPrompt = this.renderPrompt()
+
+    if (options.bottomBar && renderBottomBar.length > 0) {
+      if (render.length > 0) {
+        render.push('')
+      }
+
+      render.push(...renderBottomBar)
+    }
+
+    if (options.prompt && renderPrompt.length > 0) {
+      if (render.length > 0) {
+        render.push('')
+      }
+
+      render.push(...renderPrompt)
+    }
+
+    return render.join(EOL)
+  }
+
+  private shouldStream(text: string): boolean {
+    if (this.options.clearOutput === true) {
+      return false
+    }
+
+    const rows = this.logger.process.stdout.rows
+
+    return typeof rows === 'number' && rows > 0 && text !== '' && text.split(EOL).length > rows
+  }
+
+  private updateStreaming(): void {
+    const persisted = this.finalizeClosedTasks(this.tasks)
+
+    if (persisted.length > 0) {
+      this.updater.persist(persisted.join(EOL))
+    }
+
+    const rendered = this.renderLiveTasks()
+
+    this.updater(this.compose(rendered, { bottomBar: true, prompt: true }))
+  }
+
+  private finalizeClosedTasks(tasks: ListrDefaultRendererTask[]): string[] {
+    const persisted: string[] = []
+
+    for (const task of tasks) {
+      if (!task.isEnabled() || this.frozen.has(task.id) || !task.isClosed()) {
+        continue
+      }
+
+      const lines = this.renderer([task])
+
+      if (lines.length > 0) {
+        persisted.push(...lines)
+      }
+
+      this.freeze(task)
+    }
+
+    return persisted
+  }
+
+  private freeze(task: ListrDefaultRendererTask): void {
+    this.frozen.add(task.id)
+    this.cache.render.delete(task.id)
+    this.buffer.output.delete(task.id)
+    this.buffer.bottom.delete(task.id)
+
+    for (const subtask of task.subtasks ?? []) {
+      this.freeze(subtask)
+    }
+  }
+
+  private renderLiveTasks(): string[] {
+    const render = this.renderer(this.tasks)
+    const rows = this.logger.process.stdout.rows
+
+    if (typeof rows !== 'number' || rows <= 0) {
+      return render
+    }
+
+    const bars = this.renderBottomBar().length + this.renderPrompt().length
+    const budget = Math.max(rows - 1 - (bars > 0 ? bars + 1 : 0), 1)
+
+    if (render.length <= budget) {
+      return render
+    }
+
+    const pending = this.tasks.filter((task) => task.isEnabled() && !this.frozen.has(task.id))
+
+    for (let shown = pending.length; shown >= 0; shown--) {
+      const visible = shown === 0 ? [] : this.renderer(pending.slice(0, shown))
+
+      if (shown < pending.length) {
+        if (visible.length + 1 <= budget) {
+          return [...visible, ...this.format(`${pending.length - shown}`, this.logger.icon(ListrDefaultRendererLogLevels.SUMMARY_WAITING), 0)]
+        }
+      } else if (visible.length <= budget) {
+        return visible
+      }
+    }
+
+    // a single task is taller than the live region, so keep the rows that fit at the bottom
+    return render.slice(Math.max(render.length - budget, 0))
+  }
+
   private readonly refresh = (): void => {
     this.update()
   }
@@ -276,7 +397,7 @@ export class DefaultRenderer implements ListrRenderer {
   private renderer(tasks: ListrDefaultRendererTask[], level = 0): string[] {
     // eslint-disable-next-line complexity
     return tasks.flatMap((task) => {
-      if (!task.isEnabled()) {
+      if (!task.isEnabled() || this.frozen.has(task.id)) {
         return []
       }
 

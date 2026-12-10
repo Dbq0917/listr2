@@ -17,7 +17,11 @@ export enum ListrDefaultRendererLogLevels {
   FAILED_WITH_FAILED_SUBTASKS = 'FAILED_WITH_SUBTASKS',
   WAITING = 'WAITING',
   PAUSED = 'PAUSED',
-  CANCELLED = 'CANCELLED'
+  CANCELLED = 'CANCELLED',
+  /** The line that counts the finished tasks folded above the running ones. */
+  SUMMARY_COMPLETED = 'SUMMARY_COMPLETED',
+  /** The line that counts the tasks that do not fit below the running ones. */
+  SUMMARY_WAITING = 'SUMMARY_WAITING'
 }
 
 export const LISTR_DEFAULT_RENDERER_STYLE: ListrLoggerStyleMap<ListrDefaultRendererLogLevels> = {
@@ -37,7 +41,9 @@ export const LISTR_DEFAULT_RENDERER_STYLE: ListrLoggerStyleMap<ListrDefaultRende
     [ListrDefaultRendererLogLevels.FAILED_WITH_FAILED_SUBTASKS]: figures.pointer,
     [ListrDefaultRendererLogLevels.WAITING]: figures.squareSmallFilled,
     [ListrDefaultRendererLogLevels.PAUSED]: figures.squareSmallFilled,
-    [ListrDefaultRendererLogLevels.CANCELLED]: figures.circleSlash
+    [ListrDefaultRendererLogLevels.CANCELLED]: figures.circleSlash,
+    [ListrDefaultRendererLogLevels.SUMMARY_COMPLETED]: figures.arrowUp,
+    [ListrDefaultRendererLogLevels.SUMMARY_WAITING]: figures.ellipsis
   },
   color: {
     [ListrDefaultRendererLogLevels.SKIPPED_WITH_COLLAPSE]: color.yellow,
@@ -53,6 +59,8 @@ export const LISTR_DEFAULT_RENDERER_STYLE: ListrLoggerStyleMap<ListrDefaultRende
     [ListrDefaultRendererLogLevels.FAILED_WITH_FAILED_SUBTASKS]: color.red,
     [ListrDefaultRendererLogLevels.WAITING]: color.dim,
     [ListrDefaultRendererLogLevels.PAUSED]: color.yellowBright,
-    [ListrDefaultRendererLogLevels.CANCELLED]: color.red
+    [ListrDefaultRendererLogLevels.CANCELLED]: color.red,
+    [ListrDefaultRendererLogLevels.SUMMARY_COMPLETED]: color.green,
+    [ListrDefaultRendererLogLevels.SUMMARY_WAITING]: color.dim
   }
 }
